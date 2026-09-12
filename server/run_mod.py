@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import frida
 import frida_bridge
 import frida_tools
@@ -8,10 +10,18 @@ import time
 import traceback
 from datetime import datetime
 from colorama import Fore, Style, init
+
 import config
 from auth_protection import _integrity_checker
-from utils import get_time, banner, load_script, wrap_user_script, build_final_script, create_message_queue_wrapper
 from backend import Backend
+from utils import (
+	banner,
+	build_final_script,
+	create_message_queue_wrapper,
+	get_time,
+	load_script,
+	wrap_user_script
+)
 
 init(autoreset=True)
 
@@ -41,7 +51,7 @@ if __name__ == '__main__':
 		if config.DEVICE_SERIAL:
 			try:
 				device = frida.get_device(config.DEVICE_SERIAL)
-			except Exception:
+			except:
 				print(
 					f'{time_str} {Fore.YELLOW}Failed to connect to {config.DEVICE_SERIAL}, trying USB...{Style.RESET_ALL}',
 					flush=True
@@ -52,7 +62,7 @@ if __name__ == '__main__':
 		else:
 			try:
 				device = frida.get_usb_device(timeout=10)
-			except Exception:
+			except:
 				print(
 					f'{time_str} {Fore.YELLOW}No USB device, trying network...{Style.RESET_ALL}',
 					flush=True
@@ -69,12 +79,10 @@ if __name__ == '__main__':
 					raise Exception('No devices available (USB or network)')
 
 		print(f'{get_time()} {Fore.GREEN}Device connected: {device.name}{Style.RESET_ALL}', flush=True)
-
 		print(f'{get_time()} {Fore.YELLOW}Loading Frida Java bridge...{Style.RESET_ALL}', flush=True)
 
 		try:
-			frida_tools_path = os.path.dirname(frida_tools.__file__)
-			java_bridge_path = os.path.join(frida_tools_path, 'bridges', 'java.js')
+			java_bridge_path = os.path.join(os.path.dirname(frida_tools.__file__), 'bridges', 'java.js')
 
 			with open(java_bridge_path, 'r', encoding='utf-8') as f:
 				java_s = f.read()
@@ -93,7 +101,6 @@ if __name__ == '__main__':
 		config.backend = Backend()
 
 		print(f'{get_time()} {Fore.GREEN}Tracker+Mastermind backend initialized.{Style.RESET_ALL}', flush=True)
-
 		print(f'{get_time()} {Fore.YELLOW}Loading agent: {config.JS_SCRIPT_PATH}...{Style.RESET_ALL}', flush=True)
 
 		agent_raw = load_script(config.JS_SCRIPT_PATH)
@@ -102,11 +109,11 @@ if __name__ == '__main__':
 		final_code = build_final_script([java_s, mq_wrapper, agent_wrapped])
 
 		print(f'{get_time()} {Fore.GREEN}Agent bundled.{Style.RESET_ALL}', flush=True)
-		
 		print(f'{get_time()} {Fore.WHITE}Attaching to {config.PACKAGE_NAME}...{Style.RESET_ALL}', flush=True)
 		print(f'{get_time()} {Fore.YELLOW}=== PLEASE LAUNCH THE GAME ON YOUR PHONE ==={Style.RESET_ALL}', flush=True)
 
 		config.session = None
+
 		while config.session is None:
 			try:
 				config.session = device.attach(config.PACKAGE_NAME)
@@ -123,29 +130,34 @@ if __name__ == '__main__':
 		config.script.on('message', frida_bridge.on_message)
 		config.script.load()
 
-		# Пушим API-ключи в агент. Агент регистрирует RPC асинхронно
-		# (через waitForJava → Java.perform), поэтому делаем несколько попыток.
 		bot_api_keys = getattr(config.backend.tracker, 'API_KEYS', [])
+
 		if bot_api_keys:
 			pushed = False
+
 			for attempt in range(10):
 				try:
 					config.script.exports_sync.setbotapikey(bot_api_keys[0])
+
 					print(
 						f'{get_time()} {Fore.GREEN}Bot API key pushed to agent '
 						f'(attempt {attempt + 1}).{Style.RESET_ALL}',
 						flush=True
 					)
+
 					pushed = True
+
 					break
-				except Exception:
+				except:
 					time.sleep(0.3)
+
 			if not pushed:
 				print(
 					f'{get_time()} {Fore.YELLOW}Warning: could not push Bot API key '
 					f'after 10 attempts. Spammer will show API error.{Style.RESET_ALL}',
 					flush=True
 				)
+
 		else:
 			print(
 				f'{get_time()} {Fore.YELLOW}No TRACKER_API_KEYS configured — '
@@ -193,7 +205,7 @@ if __name__ == '__main__':
 		if config.session:
 			try:
 				config.session.detach()
-			except Exception:
+			except:
 				pass
 
 		print(f'{get_time()} {Fore.WHITE}Shutdown complete.{Style.RESET_ALL}', flush=True)

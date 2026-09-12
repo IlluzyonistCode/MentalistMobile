@@ -1,17 +1,24 @@
+from __future__ import annotations
+
 import json
 import os
 import sys
+from pathlib import Path
 from datetime import datetime
 from colorama import Fore, Style
 
-def get_time():
+MENTALIST_DATA_DIR = Path(__file__).parent.parent / '.mentalist_data'
+
+
+
+def get_time() -> str:
 	return f'[{datetime.now().strftime("%H:%M:%S")}]'
 
 def banner(module=None):
 	os.system('cls' if os.name == 'nt' else 'clear')
 
 	sep = '=' * 60
-	msg  = f'{Style.BRIGHT}{Fore.RED}{sep}{Style.RESET_ALL}\n'
+	msg = f'{Style.BRIGHT}{Fore.RED}{sep}{Style.RESET_ALL}\n'
 	msg += f'{Style.BRIGHT}{Fore.RED}Men{Fore.YELLOW}tal{Fore.WHITE}ist {Fore.CYAN}Mobile CLI{Style.RESET_ALL}'
 
 	if module:
@@ -23,10 +30,10 @@ def banner(module=None):
 
 	print(msg)
 
-def _parse_socketio(text):
+def _parse_socketio(text: str):
 	if not isinstance(text, str) or not text.startswith('42'):
 		return None, None
-	
+
 	i = text.find('[')
 
 	if i < 0:
@@ -40,14 +47,14 @@ def _parse_socketio(text):
 		if isinstance(raw, str):
 			try:
 				raw = json.loads(raw)
-			except Exception:
+			except:
 				pass
 
 		return evt, raw
-	except Exception:
+	except:
 		return None, None
 
-def load_script(path):
+def load_script(path: str) -> str:
 	try:
 		with open(path, 'r', encoding='utf-8') as f:
 			return f.read()
@@ -60,14 +67,10 @@ def load_script(path):
 
 		sys.exit(1)
 
-def wrap_user_script(name, script):
-	# agent.js всегда plain JS (собирается через js/build.js, не frida-compile).
-	# Оборачиваем через Script.evaluate — так агент получает тот же контекст
-	# что и остальные фрагменты финального скрипта.
+def wrap_user_script(name: str, script: str) -> str:
 	return f'Script.evaluate({json.dumps(name)}, {json.dumps(script)});'
 
-
-def build_final_script(raw_fragments):
+def build_final_script(raw_fragments: list) -> str:
 	fragments = []
 	next_id = 1
 
@@ -82,15 +85,15 @@ def build_final_script(raw_fragments):
 
 	return '📦\n' + '\n✄\n'.join(fragments)
 
-def create_message_queue_wrapper():
+def create_message_queue_wrapper() -> str:
 	return '''
 // === Message Queue Infrastructure ===
 globalThis._mq = [];
 
 rpc.exports.getqueuedmessages = function() {
-	const result = JSON.stringify(globalThis._mq);
-	globalThis._mq = [];
-	return result;
+\tconst result = JSON.stringify(globalThis._mq);
+\tglobalThis._mq = [];
+\treturn result;
 };
 
 send({ type: 'log', message: '🟢 [WRAPPER] Message queue initialized' });

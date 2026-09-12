@@ -1,28 +1,32 @@
-import subprocess
+from __future__ import annotations
+
 import shutil
+import subprocess
 import yaml
 import os
 import sys
 import re
+import traceback
+import argparse
 from pathlib import Path
-from colorama import Fore, Style, Back, init
+from colorama import Back, Fore, Style, init
 
 init(autoreset=True)
 
-PROJECT_DIR       = 'com.werewolfapps.online'
-NEW_PACKAGE_NAME  = 'com.mentalist.mobile'
-OLD_PACKAGE_NAME  = 'com.werewolfapps.online'
-OLD_APP_NAME      = 'Wolvesville'
-NEW_APP_NAME      = 'Mentalist'
-CUSTOM_ICON_PATH  = 'assets/mentalist-mobile.png'
-CUSTOM_LOGO_PATH  = 'assets/mentalist-logo.png'
-NEW_SPLASH_COLOR  = '#000000'
+PROJECT_DIR = 'com.werewolfapps.online'
+NEW_PACKAGE_NAME = 'com.mentalist.mobile'
+OLD_PACKAGE_NAME = 'com.werewolfapps.online'
+OLD_APP_NAME = 'Wolvesville'
+NEW_APP_NAME = 'Mentalist'
+CUSTOM_ICON_PATH = 'assets/mentalist-mobile.png'
+CUSTOM_LOGO_PATH = 'assets/mentalist-logo.png'
+NEW_SPLASH_COLOR = '#000000'
 CUSTOM_MUSIC_PATH = 'audio'
-KEYSTORE_PATH     = 'assets/mentalist.keystore'
-KEY_ALIAS         = 'mentalist'
-KEYSTORE_PASS     = 'android'
-KEY_PASS          = 'android'
-FRIDA_GADGET_SO   = 'assets/libfrida-gadget.so'
+KEYSTORE_PATH = 'assets/mentalist.keystore'
+KEY_ALIAS = 'mentalist'
+KEYSTORE_PASS = 'android'
+KEY_PASS = 'android'
+FRIDA_GADGET_SO = 'assets/libfrida-gadget.so'
 FRIDA_TARGET_ARCH = 'arm64-v8a'
 
 
@@ -56,21 +60,18 @@ class BuildOrchestrator:
 		try:
 			result = subprocess.run(
 				f'aapt dump badging "{apk_path}"',
-				shell=True, check=True, text=True,
-				capture_output=True
+				shell=True, check=True, text=True, capture_output=True
 			)
 
-			# На Windows aapt может писать в stderr вместо stdout
 			output = result.stdout or result.stderr
-
 			vc_match = re.search(r"versionCode='(\d+)'", output)
 			vn_match = re.search(r"versionName='([^']+)'", output)
 
 			return (
 				vc_match.group(1) if vc_match else None,
-				vn_match.group(1) if vn_match else None,
+				vn_match.group(1) if vn_match else None
 			)
-		except Exception:
+		except:
 			return None, None
 
 	def find_and_decompile_apk(self):
@@ -84,9 +85,7 @@ class BuildOrchestrator:
 		)
 
 		if not candidates:
-			self.print_error(
-				f'No APK files starting with "{OLD_PACKAGE_NAME}" found in the current directory.'
-			)
+			self.print_error(f'No APK files starting with "{OLD_PACKAGE_NAME}" found.')
 
 			return False
 
@@ -120,7 +119,7 @@ class BuildOrchestrator:
 				apk_vc, apk_vn = self.get_apk_version_from_file(chosen)
 
 				self.print_info(f'Existing : versionCode={existing_vc}, versionName={existing_vn}')
-				self.print_info(f'APK file : versionCode={apk_vc},      versionName={apk_vn}')
+				self.print_info(f'APK file : versionCode={apk_vc}, versionName={apk_vn}')
 
 				if apk_vc and apk_vn and existing_vc == apk_vc and existing_vn == apk_vn:
 					self.print_success(
@@ -132,14 +131,11 @@ class BuildOrchestrator:
 
 				else:
 					self.print_warning('Version mismatch — removing old directory and redecompiling...')
-
 			except Exception as e:
 				self.print_warning(f'Could not read existing apktool.yml: {e} — will redecompile.')
 
 		if self.project_dir.exists():
-			self.print_info(
-				f'Output directory "{PROJECT_DIR}" already exists — removing before decompilation...'
-			)
+			self.print_info(f'Output directory "{PROJECT_DIR}" already exists — removing...')
 
 			try:
 				shutil.rmtree(self.project_dir)
@@ -234,6 +230,7 @@ class BuildOrchestrator:
 
 		if not manifest_path.exists():
 			self.print_error('AndroidManifest.xml not found')
+
 			return False
 
 		try:
@@ -242,37 +239,45 @@ class BuildOrchestrator:
 
 			modified = False
 
-			# ── Точка вставки permissions ────────────────────────────────
 			def insert_permission(perm_line, content):
 				if perm_line.strip() in content:
 					return content, False
+
 				if '<queries>' in content:
 					return content.replace('<queries>', perm_line + '    <queries>', 1), True
+
 				elif '<permission' in content:
 					return content.replace('<permission', perm_line + '    <permission', 1), True
+
 				elif '<application' in content:
 					return content.replace('<application', perm_line + '    <application', 1), True
+
 				return content, False
 
-			# SYSTEM_ALERT_WINDOW
 			line_saw = '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n'
+
 			content, added = insert_permission(line_saw, content)
+
 			if added:
 				self.print_info('Inserted SYSTEM_ALERT_WINDOW permission')
+
 				modified = True
+
 			else:
 				self.print_info('SYSTEM_ALERT_WINDOW already present')
 
-			# BIND_ACCESSIBILITY_SERVICE
 			line_bas = '    <uses-permission android:name="android.permission.BIND_ACCESSIBILITY_SERVICE"/>\n'
+
 			content, added = insert_permission(line_bas, content)
+
 			if added:
 				self.print_info('Inserted BIND_ACCESSIBILITY_SERVICE permission')
+
 				modified = True
+
 			else:
 				self.print_info('BIND_ACCESSIBILITY_SERVICE already present')
 
-			# ── AccessibilityService declaration ─────────────────────────
 			if 'MentalistAccessibilityService' not in content:
 				accessibility_service = (
 					'\n'
@@ -289,24 +294,51 @@ class BuildOrchestrator:
 					'                android:resource="@xml/mentalist_accessibility_config"/>\n'
 					'        </service>\n'
 				)
+
 				if '</application>' in content:
-					content  = content.replace('</application>', accessibility_service + '    </application>', 1)
+					content = content.replace('</application>', accessibility_service + '    </application>', 1)
+
 					modified = True
+
 					self.print_info('Inserted AccessibilityService declaration')
+
 				else:
 					self.print_warning('</application> not found — AccessibilityService not added')
+
 			else:
 				self.print_info('AccessibilityService already declared')
+
+			if 'android:extractNativeLibs' not in content:
+				content = re.sub(
+					r'(<application\b)',
+					r'\1 android:extractNativeLibs="true"',
+					content, count=1
+				)
+
+				modified = True
+
+				self.print_info('Set extractNativeLibs=true')
+
+			else:
+				content = content.replace(
+					'android:extractNativeLibs="false"',
+					'android:extractNativeLibs="true"'
+				)
+
+				modified = True
+
+				self.print_info('extractNativeLibs forced to true')
 
 			if modified:
 				with open(manifest_path, 'w', encoding='utf-8') as f:
 					f.write(content)
 
 			self.print_success('AndroidManifest.xml patched')
-			return True
 
+			return True
 		except Exception as e:
 			self.print_error(f'Failed to patch manifest: {e}')
+
 			return False
 
 	def copy_frida_gadget(self):
@@ -323,9 +355,7 @@ class BuildOrchestrator:
 
 		try:
 			if target_file.exists():
-				self.print_info(
-					f'{FRIDA_GADGET_SO} already exists in {target_dir.relative_to(self.project_dir)}'
-				)
+				self.print_info(f'{FRIDA_GADGET_SO} already exists in {target_dir.relative_to(self.project_dir)}')
 
 				if Path(FRIDA_GADGET_SO).stat().st_size == target_file.stat().st_size:
 					self.print_success('Frida Gadget already up to date')
@@ -347,32 +377,23 @@ class BuildOrchestrator:
 			return False
 
 	def _patch_agent_constants(self, server_url: str) -> bool:
-		"""
-		В production режиме патчит js/constants.js:
-		- MENTALIST_MODE = 'production'
-		- MENTALIST_SERVER_WS = 'ws://host:port/device'
-		- MENTALIST_SERVER_HTTP = 'http://host:port'
-
-		После этого нужно пересобрать agent.js через node build.js.
-		"""
 		self.print_step('Patching agent constants for production...')
 
 		constants_path = Path(__file__).parent.parent / 'js' / 'constants.js'
+
 		if not constants_path.exists():
-			# Пробуем относительный путь
 			constants_path = Path('js') / 'constants.js'
 
 		if not constants_path.exists():
 			self.print_warning('constants.js not found, skipping agent patch')
+
 			return True
 
 		try:
 			content = constants_path.read_text(encoding='utf-8')
-
-			ws_url   = server_url.replace('http://', 'ws://').replace('https://', 'wss://') + '/device'
+			ws_url = server_url.replace('http://', 'ws://').replace('https://', 'wss://') + '/device'
 			http_url = server_url
 
-			import re
 			content = re.sub(
 				r"export const MENTALIST_MODE\s*=\s*['\"].*?['\"];",
 				f"export const MENTALIST_MODE = 'production';",
@@ -390,51 +411,47 @@ class BuildOrchestrator:
 			)
 
 			constants_path.write_text(content, encoding='utf-8')
+
 			self.print_success(f'constants.js patched: mode=production, ws={ws_url}')
 
-			# Пересобираем agent.js
 			js_dir = constants_path.parent
 			build_js = js_dir / 'build.js'
+
 			if build_js.exists():
 				self.print_step('Rebuilding agent.js...')
+
 				result = subprocess.run(
 					['node', str(build_js)],
 					capture_output=True, text=True, cwd=str(js_dir)
 				)
+
 				if result.returncode == 0:
 					self.print_success('agent.js rebuilt successfully')
+
 				else:
 					self.print_warning(f'agent.js rebuild failed: {result.stderr[:200]}')
+
 			else:
 				self.print_warning('build.js not found, rebuild agent.js manually')
 
 			return True
 		except Exception as e:
 			self.print_error(f'_patch_agent_constants failed: {e}')
+
 			return False
 
 	def create_frida_gadget_config(self, server_url: str, server_http: str):
-		"""
-		Создаёт libfrida-gadget.config.so рядом с libfrida-gadget.so.
+		import json as _json
 
-		Production режим: Gadget при старте скачивает agent.js с сервера
-		и выполняет его — никакого ADB, никакого локального Python.
-
-		server_url  — HTTP URL для скачивания agent.js
-		             (например http://1.2.3.4:8765/agent)
-		"""
-		self.print_step(f'Creating Frida Gadget config (production mode)...')
+		self.print_step('Creating Frida Gadget config (production mode)...')
 		self.print_info(f'Agent URL: {server_url}')
 
-		import json
-
 		config = {
-			"interaction": {
-				"type": "script",
-				"parameters": {
-					"url": server_url,
-					# При обновлении сервера Gadget перезагружает скрипт
-					"resumption": "auto"
+			'interaction': {
+				'type': 'script',
+				'parameters': {
+					'url': server_url,
+					'resumption': 'auto'
 				}
 			}
 		}
@@ -443,11 +460,14 @@ class BuildOrchestrator:
 		config_path = target_dir / 'libfrida-gadget.config.so'
 
 		try:
-			config_path.write_text(json.dumps(config, indent=2), encoding='utf-8')
+			config_path.write_text(_json.dumps(config, indent=2), encoding='utf-8')
+
 			self.print_success(f'Gadget config written: {config_path.relative_to(self.project_dir)}')
+
 			return True
 		except Exception as e:
 			self.print_error(f'Failed to write Gadget config: {e}')
+
 			return False
 
 	def find_main_activity_smali(self):
@@ -490,13 +510,13 @@ class BuildOrchestrator:
 			onCreate_match = re.search(
 				r'\.method protected onCreate\(Landroid/os/Bundle;\)V', content
 			)
+
 			if not onCreate_match:
 				self.print_error('onCreate method not found in MainActivity.smali')
 
 				return False
 
 			onCreate_start = onCreate_match.start()
-
 			locals_match = re.search(r'\.locals (\d+)', content[onCreate_start:])
 
 			if not locals_match:
@@ -539,8 +559,6 @@ class BuildOrchestrator:
 		except Exception as e:
 			self.print_error(f'Failed to patch MainActivity.smali: {e}')
 
-			import traceback
-
 			traceback.print_exc()
 
 			return False
@@ -549,11 +567,12 @@ class BuildOrchestrator:
 		self.print_step(f'Modifying package name: {OLD_PACKAGE_NAME} → {NEW_PACKAGE_NAME}')
 
 		files_modified = 0
+
 		old_pkg_slash = OLD_PACKAGE_NAME.replace('.', '/')
 		new_pkg_slash = NEW_PACKAGE_NAME.replace('.', '/')
 
 		for file_name in ('AndroidManifest.xml', 'apktool.yml',
-		                  'res/values/strings.xml', 'res/values/public.xml'):
+						  'res/values/strings.xml', 'res/values/public.xml'):
 			file_path = self.project_dir / file_name
 
 			if not file_path.exists():
@@ -606,10 +625,12 @@ class BuildOrchestrator:
 
 					if OLD_PACKAGE_NAME in content:
 						content = content.replace(OLD_PACKAGE_NAME, NEW_PACKAGE_NAME)
+
 						modified = True
 
 					if old_pkg_slash in content:
 						content = content.replace(old_pkg_slash, new_pkg_slash)
+
 						modified = True
 
 					if modified:
@@ -629,10 +650,11 @@ class BuildOrchestrator:
 
 		old_package_path = OLD_PACKAGE_NAME.replace('.', os.sep)
 		new_package_path = NEW_PACKAGE_NAME.replace('.', os.sep)
+
 		dirs_renamed = 0
 
 		for smali_dir in [d for d in self.project_dir.iterdir()
-		                  if d.name.startswith('smali') and d.is_dir()]:
+						  if d.name.startswith('smali') and d.is_dir()]:
 			old_full_path = smali_dir / old_package_path
 
 			if not old_full_path.exists():
@@ -671,6 +693,7 @@ class BuildOrchestrator:
 
 		else:
 			self.print_warning('No package directories found to rename')
+
 		return True
 
 	def change_app_name(self):
@@ -734,16 +757,18 @@ class BuildOrchestrator:
 				except Exception as e:
 					self.print_warning(f'Could not replace {target_file.name}: {e}')
 
-		# Заменяем splash_screen_icon.png в drawable-xxhdpi
 		splash_icon = self.project_dir / 'res' / 'drawable-xxhdpi' / 'splash_screen_icon.png'
 
 		if splash_icon.exists():
 			try:
 				shutil.copy2(CUSTOM_ICON_PATH, splash_icon)
+
 				self.print_info(f'Replaced: {splash_icon.relative_to(self.project_dir)}')
+
 				icons_replaced += 1
 			except Exception as e:
 				self.print_warning(f'Could not replace splash_screen_icon.png: {e}')
+
 		else:
 			self.print_warning('splash_screen_icon.png not found in res/drawable-xxhdpi, skipping')
 
@@ -761,7 +786,7 @@ class BuildOrchestrator:
 		files_to_patch = [
 			self.project_dir / 'original' / 'META-INF' / 'CERT.SF',
 			self.project_dir / 'original' / 'META-INF' / 'MANIFEST.MF',
-			self.project_dir / 'res' / 'values' / 'public.xml',
+			self.project_dir / 'res' / 'values' / 'public.xml'
 		]
 
 		modified_any = False
@@ -800,22 +825,19 @@ class BuildOrchestrator:
 
 		if not source_logo.exists():
 			self.print_error(f'{CUSTOM_LOGO_PATH} not found in current directory')
-
 			return False
 
 		dest_dir.mkdir(parents=True, exist_ok=True)
 
 		try:
 			shutil.copy2(source_logo, dest_logo)
-
-			self.print_success(
-				f'Copied {CUSTOM_LOGO_PATH} → {dest_logo.relative_to(self.project_dir)}'
-			)
-
+			
+			self.print_success(f'Copied {CUSTOM_LOGO_PATH} → {dest_logo.relative_to(self.project_dir)}')
+			
 			return True
 		except Exception as e:
 			self.print_error(f'Failed to copy logo: {e}')
-
+			
 			return False
 
 	def change_splash_color(self):
@@ -825,7 +847,7 @@ class BuildOrchestrator:
 
 		if not splash_xml.exists():
 			self.print_warning('splash_screen.xml not found, skipping')
-
+			
 			return True
 
 		try:
@@ -894,6 +916,7 @@ class BuildOrchestrator:
 		for source_file in Path(CUSTOM_MUSIC_PATH).iterdir():
 			if not source_file.is_file():
 				continue
+
 			target_file = target_dir / source_file.name
 
 			if target_file.exists():
@@ -917,7 +940,6 @@ class BuildOrchestrator:
 	def create_accessibility_files(self):
 		self.print_step('Creating AccessibilityService config and Smali...')
 
-		# ── 1. res/xml/mentalist_accessibility_config.xml ────────────────
 		xml_dir = self.project_dir / 'res' / 'xml'
 		xml_dir.mkdir(parents=True, exist_ok=True)
 		config_path = xml_dir / 'mentalist_accessibility_config.xml'
@@ -939,25 +961,25 @@ class BuildOrchestrator:
 		try:
 			with open(config_path, 'w', encoding='utf-8') as f:
 				f.write(config_xml)
+
 			self.print_info('Created res/xml/mentalist_accessibility_config.xml')
 		except Exception as e:
 			self.print_error(f'Failed to create accessibility config: {e}')
+
 			return False
 
-		# ── 2. Smali-класс MentalistAccessibilityService ──────────────────
-		# Простой stub: extends AccessibilityService, бродкастит события через Intent
-		# чтобы Frida-агент мог их перехватить через registerReceiver
 		smali_pkg = NEW_PACKAGE_NAME.replace('.', '/')
-
-		# Ищем первую smali-директорию
 		smali_base = None
+
 		for d in sorted(self.project_dir.iterdir()):
 			if d.name.startswith('smali') and d.is_dir():
 				smali_base = d
+
 				break
 
 		if not smali_base:
 			self.print_error('No smali directory found')
+
 			return False
 
 		smali_dir = smali_base / smali_pkg
@@ -969,73 +991,73 @@ class BuildOrchestrator:
 .source "MentalistAccessibilityService.java"
 
 .method public constructor <init>()V
-    .registers 1
-    invoke-direct {{p0}}, Landroid/accessibilityservice/AccessibilityService;-><init>()V
-    return-void
+	.registers 1
+	invoke-direct {{p0}}, Landroid/accessibilityservice/AccessibilityService;-><init>()V
+	return-void
 .end method
 
 .method public onAccessibilityEvent(Landroid/view/accessibility/AccessibilityEvent;)V
-    .registers 8
+	.registers 8
 
-    const-string v0, "com.mentalist.ACCESSIBILITY_EVENT"
+	const-string v0, "com.mentalist.ACCESSIBILITY_EVENT"
 
-    new-instance v1, Landroid/content/Intent;
-    invoke-direct {{v1, v0}}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V
+	new-instance v1, Landroid/content/Intent;
+	invoke-direct {{v1, v0}}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V
 
-    # Тип события
-    invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getEventType()I
-    move-result v2
-    const-string v3, "eventType"
-    invoke-virtual {{v1, v3, v2}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;I)Landroid/content/Intent;
+	invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getEventType()I
+	move-result v2
+	const-string v3, "eventType"
+	invoke-virtual {{v1, v3, v2}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;I)Landroid/content/Intent;
 
-    # Пакет источника
-    invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getPackageName()Ljava/lang/CharSequence;
-    move-result-object v4
-    if-eqz v4, :no_pkg
-    invoke-virtual {{v4}}, Ljava/lang/Object;->toString()Ljava/lang/String;
-    move-result-object v4
-    const-string v5, "packageName"
-    invoke-virtual {{v1, v5, v4}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
-    :no_pkg
+	invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getPackageName()Ljava/lang/CharSequence;
+	move-result-object v4
+	if-eqz v4, :no_pkg
+	invoke-virtual {{v4}}, Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v4
+	const-string v5, "packageName"
+	invoke-virtual {{v1, v5, v4}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
+	:no_pkg
 
-    # Текст узла (getText)
-    invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getText()Ljava/util/List;
-    move-result-object v6
-    if-eqz v6, :no_text
-    invoke-virtual {{v6}}, Ljava/lang/Object;->toString()Ljava/lang/String;
-    move-result-object v6
-    const-string v5, "text"
-    invoke-virtual {{v1, v5, v6}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
-    :no_text
+	invoke-virtual {{p1}}, Landroid/view/accessibility/AccessibilityEvent;->getText()Ljava/util/List;
+	move-result-object v6
+	if-eqz v6, :no_text
+	invoke-virtual {{v6}}, Ljava/lang/Object;->toString()Ljava/lang/String;
+	move-result-object v6
+	const-string v5, "text"
+	invoke-virtual {{v1, v5, v6}}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
+	:no_text
 
-    invoke-virtual {{p0}}, Lcom/mentalist/mobile/MentalistAccessibilityService;->getApplicationContext()Landroid/content/Context;
-    move-result-object v7
-    invoke-virtual {{v7, v1}}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V
+	invoke-virtual {{p0}}, Lcom/mentalist/mobile/MentalistAccessibilityService;->getApplicationContext()Landroid/content/Context;
+	move-result-object v7
+	invoke-virtual {{v7, v1}}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V
 
-    return-void
+	return-void
 .end method
 
 .method public onInterrupt()V
-    .registers 1
-    return-void
+	.registers 1
+	return-void
 .end method
 
 .method public onServiceConnected()V
-    .registers 1
-    invoke-super {{p0}}, Landroid/accessibilityservice/AccessibilityService;->onServiceConnected()V
-    return-void
+	.registers 1
+	invoke-super {{p0}}, Landroid/accessibilityservice/AccessibilityService;->onServiceConnected()V
+	return-void
 .end method
 '''
 
 		try:
 			with open(smali_path, 'w', encoding='utf-8') as f:
 				f.write(smali_code)
+
 			self.print_info(f'Created {smali_path.relative_to(self.project_dir)}')
 		except Exception as e:
 			self.print_error(f'Failed to create Smali class: {e}')
+
 			return False
 
 		self.print_success('AccessibilityService files created')
+
 		return True
 
 	def create_keystore(self):
@@ -1103,35 +1125,33 @@ class BuildOrchestrator:
 		server_url = getattr(self, 'server_url', '')
 
 		self.print_info(f'Build mode: {mode.upper()}')
+
 		if mode == 'production':
 			self.print_info(f'Server URL: {server_url}')
 
 		pipeline_steps = [
-			('Decompile APK',              self.find_and_decompile_apk),
-			('Read APK Version',           self.get_apk_version),
-			('Patch AndroidManifest',      self.patch_android_manifest),
+			('Decompile APK', self.find_and_decompile_apk),
+			('Read APK Version', self.get_apk_version),
+			('Patch AndroidManifest', self.patch_android_manifest),
 			('Create Accessibility Files', self.create_accessibility_files),
-			('Copy Frida Gadget',          self.copy_frida_gadget),
-			('Patch MainActivity',         self.patch_main_activity_smali),
-			('Modify Package Name',        self.modify_package_name),
-			('Rename Directories',         self.rename_package_directories),
-			('Change App Name',            self.change_app_name),
-			('Replace Icon',              self.replace_app_icon),
-			('Change Splash',             self.change_splash_color),
-			('Replace Music',             self.replace_music_files),
-			('Create Keystore',           self.create_keystore)
+			('Copy Frida Gadget', self.copy_frida_gadget),
+			('Patch MainActivity', self.patch_main_activity_smali),
+			('Modify Package Name', self.modify_package_name),
+			('Rename Directories', self.rename_package_directories),
+			('Change App Name', self.change_app_name),
+			('Replace Icon', self.replace_app_icon),
+			('Change Splash', self.change_splash_color),
+			('Replace Music', self.replace_music_files),
+			('Create Keystore', self.create_keystore)
 		]
 
-		# В production добавляем шаг создания Gadget конфига
 		if mode == 'production':
 			agent_url = f'{server_url}/agent'
+
 			pipeline_steps.insert(
-				# После 'Copy Frida Gadget'
 				[s[0] for s in pipeline_steps].index('Copy Frida Gadget') + 1,
 				('Create Gadget Config', lambda: self.create_frida_gadget_config(agent_url, server_url))
 			)
-
-			# Патчим constants.js перед сборкой — вставляем реальный URL сервера
 			pipeline_steps.append(
 				('Patch Agent Constants', lambda: self._patch_agent_constants(server_url))
 			)
@@ -1161,8 +1181,6 @@ class BuildOrchestrator:
 			except Exception as e:
 				self.print_error(f'{step_name} crashed: {str(e)}')
 
-				import traceback
-
 				traceback.print_exc()
 
 				return False
@@ -1178,24 +1196,23 @@ class BuildOrchestrator:
 		extra_total = total_steps + 3
 
 		print(f'\n{Style.BRIGHT}{Fore.MAGENTA}[Step {total_steps + 1}/{extra_total}] Build APK{Fore.RESET}')
-
+		
 		if not self.build_apk(output_apk):
 			return False
 
 		if not Path(output_apk).exists():
 			self.print_error('APK file was not created!')
-
+			
 			return False
 
 		print(f'\n{Style.BRIGHT}{Fore.MAGENTA}[Step {total_steps + 2}/{extra_total}] Sign APK{Fore.RESET}')
-
+		
 		if not self.sign_apk(output_apk):
 			return False
 
 		print(f'\n{Style.BRIGHT}{Fore.MAGENTA}[Step {total_steps + 3}/{extra_total}] Verify Signature{Fore.RESET}')
-
+		
 		self.verify_apk(output_apk)
-
 		self.print_build_summary(output_apk)
 
 		print(f'\n{Style.BRIGHT}{Back.GREEN}{"═" * 80}{Back.RESET}')
@@ -1206,8 +1223,6 @@ class BuildOrchestrator:
 
 
 def main():
-	import argparse
-
 	parser = argparse.ArgumentParser(description='Mentalist APK Builder')
 	parser.add_argument(
 		'--mode',
@@ -1225,22 +1240,23 @@ def main():
 	if args.mode == 'production' and not args.server:
 		print(f'{Fore.RED}✗ --server is required in production mode{Fore.RESET}')
 		print(f'  Example: python build_apk.py --mode production --server http://1.2.3.4:8765')
+		
 		sys.exit(1)
 
 	orchestrator = BuildOrchestrator()
-	orchestrator.build_mode   = args.mode
-	orchestrator.server_url   = args.server.rstrip('/')
+	orchestrator.build_mode = args.mode
+	orchestrator.server_url = args.server.rstrip('/')
 
 	try:
 		success = orchestrator.execute_build_pipeline()
+
 		sys.exit(0 if success else 1)
 	except KeyboardInterrupt:
 		print(f'\n\n{Fore.YELLOW}Build interrupted by user{Fore.RESET}')
+
 		sys.exit(1)
 	except Exception as e:
 		print(f'\n{Style.BRIGHT}{Fore.RED}Critical error: {str(e)}{Fore.RESET}')
-
-		import traceback
 
 		traceback.print_exc()
 

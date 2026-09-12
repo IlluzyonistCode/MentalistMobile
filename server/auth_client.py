@@ -1,28 +1,31 @@
-import requests
+from __future__ import annotations
+
 import socket
+import requests
 import ssl
 import hashlib
-import json
 import hmac
+import base64
+import json
+import inspect
 import psutil
 import os
-from pathlib import Path
 import sys
 import platform
-import base64
 import time
 import random
 import uuid
-import inspect
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from urllib.parse import urlparse
 from functools import wraps
 from datetime import datetime
+from pathlib import Path
 from dotenv import dotenv_values
 from colorama import Back, Fore, Style, init
-from auth_protection import AntiDebug, WindowsAntiDebug, _integrity_checker, _global_protection
+
+from auth_protection import AntiDebug, WindowsAntiDebug, _global_protection, _integrity_checker
 
 init(autoreset=True)
 
@@ -39,55 +42,57 @@ class DataEntanglement:
 	def decrypt_critical_data(encrypted_data, decryption_key):
 		try:
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
+
 			if corruption_handler.is_phantom_mode():
 				return DataEntanglement._phantom_decrypt(encrypted_data, decryption_key)
-			
+
 			key_bytes = bytes.fromhex(decryption_key)
 			data_bytes = base64.b64decode(encrypted_data)
 			decrypted = bytes([b ^ key_bytes[i % len(key_bytes)] for i, b in enumerate(data_bytes)])
-			
+
 			return decrypted.decode('utf-8')
 		except:
 			pass
-	
+
 	@staticmethod
 	def _phantom_decrypt(encrypted_data, phantom_key):
 		corruption_handler = _integrity_checker.get_corruption_handler()
 		fake_result = corruption_handler.phantom_decrypt(encrypted_data, phantom_key)
-		
+
 		time.sleep(random.uniform(0.5, 1.5))
-		
+
 		return fake_result
-	
+
 	@staticmethod
 	def get_integrity_key():
 		key = _integrity_checker.get_decryption_key()
+
 		_integrity_checker.apply_temporal_poison()
-		
+
 		return key
-	
+
 	@staticmethod
 	def validate_and_decrypt(encrypted_payload):
 		key = DataEntanglement.get_integrity_key()
 		result = DataEntanglement.decrypt_critical_data(encrypted_payload, key)
-		
+
 		corruption_handler = _integrity_checker.get_corruption_handler()
-		
+
 		if corruption_handler.is_phantom_mode():
 			fake_data = corruption_handler.generate_plausible_lie('json')
-			
+
 			return json.dumps(fake_data)
-		
+
 		if result is None:
 			time.sleep(random.uniform(5, 15))
+
 			sys.exit(1)
 
 		return result
 
 
 class AuthClient:
-	def __init__(self, server_url, api_key):
+	def __init__(self, server_url: str, api_key: str):
 		self.server_url = server_url.rstrip('/')
 		self.api_key = api_key
 		self.session = requests.Session()
@@ -95,11 +100,11 @@ class AuthClient:
 		self.permissions = 0
 		self.user_id = None
 		self._crypto_key = None
-		
+
 		requests.packages.urllib3.disable_warnings()
-		
+
 		self._verify_connection_integrity()
-		
+
 		if self.server_url.startswith('https'):
 			self._enforce_ssl_pinning()
 
@@ -110,24 +115,17 @@ class AuthClient:
 		try:
 			if AntiDebug.check_trace():
 				_integrity_checker._enter_ghost_mode('trace_in_connection')
-			
+
 			if WindowsAntiDebug.check_all():
 				_integrity_checker._enter_ghost_mode('debug_in_connection')
 
 			requests_file = inspect.getfile(requests)
+			valid_paths = ['site-packages', 'dist-packages', '_MEI']
 
-			valid_paths = [
-				'site-packages',
-				'dist-packages',
-				'_MEI'
-			]
-
-			is_valid = any(path in requests_file for path in valid_paths)
-
-			if not is_valid:
+			if not any(path in requests_file for path in valid_paths):
 				_integrity_checker._enter_ghost_mode('suspicious_requests_module')
 
-			if AntiDebug.cpu_trap(): 
+			if AntiDebug.cpu_trap():
 				_integrity_checker._enter_ghost_mode('cpu_timing_violation')
 		except:
 			pass
@@ -151,10 +149,7 @@ class AuthClient:
 				encoding=serialization.Encoding.DER,
 				format=serialization.PublicFormat.SubjectPublicKeyInfo
 			)
-
-			spki_hash = base64.b64encode(
-				hashlib.sha256(pubkey_der).digest()
-			).decode()
+			spki_hash = base64.b64encode(hashlib.sha256(pubkey_der).digest()).decode()
 
 			if spki_hash != EXPECTED_SPKI_HASH:
 				_integrity_checker._enter_ghost_mode('ssl_spki_mismatch')
@@ -162,20 +157,20 @@ class AuthClient:
 				return
 		except Exception as e:
 			print(e)
+
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
+
 			if corruption_handler.is_phantom_mode():
 				return
 
 			sys.exit(1)
 
-	def get_system_info(self):
+	def get_system_info(self) -> dict:
 		try:
 			entanglement = _integrity_checker.get_entanglement_engine()
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
 			hostname = socket.gethostname()
-			
+
 			try:
 				local_ip = socket.gethostbyname(hostname)
 			except:
@@ -210,10 +205,10 @@ class AuthClient:
 				'home_dir': os.path.expanduser('~'),
 				'collected_at': datetime.now().isoformat()
 			}
-			
+
 			if corruption_handler.is_phantom_mode():
 				return entanglement.corrupt_statistical_data(base_info)
-			
+
 			return base_info
 		except:
 			return {
@@ -222,19 +217,19 @@ class AuthClient:
 				'collected_at': datetime.now().isoformat()
 			}
 
-	def _get_mac_address(self):
+	def _get_mac_address(self) -> str:
 		try:
-			mac = ':'.join(['{:02x}'.format((uuid.getnode() >> elements) & 0xff)
-						for elements in range(0, 2*6, 2)][::-1])
-
-			return mac
+			return ':'.join([
+				'{:02x}'.format((uuid.getnode() >> elements) & 0xff)
+				for elements in range(0, 2*6, 2)
+			][::-1])
 		except:
 			return 'unknown'
 
 	@AntiDebug.timing_check(threshold=0.05)
-	def _generate_challenge_response(self, challenge):
+	def _generate_challenge_response(self, challenge: str) -> str:
 		_integrity_checker.apply_temporal_poison()
-		
+
 		return hmac.new(
 			self.api_key.encode('utf-8'),
 			challenge.encode('utf-8'),
@@ -244,24 +239,24 @@ class AuthClient:
 	def authenticate(self):
 		try:
 			_integrity_checker.verify_integrity()
-			
+
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
+
 			if corruption_handler.is_phantom_mode():
 				time.sleep(random.uniform(1, 3))
-			
+
 			if corruption_handler.is_phantom_mode():
 				fake_permissions = random.randint(1, 31)
 				fake_user_id = random.randint(1000, 9999)
-				
+
 				self.authenticated = True
 				self.permissions = fake_permissions
 				self.user_id = fake_user_id
-				
+
 				return fake_permissions, fake_user_id
-			
+
 			AntiDebug.random_delay()
-			
+
 			challenge_response = self.session.post(
 				f'{self.server_url}/auth/challenge',
 				json={'api_key': self.api_key},
@@ -274,7 +269,7 @@ class AuthClient:
 
 			if challenge_response.status_code == 401:
 				error_msg = challenge_response.json().get('error', 'Invalid API key')
-				
+
 				raise AuthenticationError(f'Authentication rejected: {error_msg}')
 
 			if challenge_response.status_code != 200:
@@ -282,9 +277,9 @@ class AuthClient:
 
 			challenge_data = challenge_response.json()
 			challenge = challenge_data.get('challenge')
-			
+
 			self._crypto_key = challenge_data.get('crypto_key')
-			
+
 			if self._crypto_key:
 				_global_protection.store_key('crypto_payload', self._crypto_key)
 
@@ -293,7 +288,7 @@ class AuthClient:
 
 			hmac_response = self._generate_challenge_response(challenge)
 			system_info = self.get_system_info()
-			
+
 			verify_response = self.session.post(
 				f'{self.server_url}/auth/verify',
 				json={
@@ -310,11 +305,10 @@ class AuthClient:
 
 			if verify_response.status_code == 401:
 				error_msg = verify_response.json().get('error', 'Verification failed')
-				
+
 				raise AuthenticationError(f'Verification rejected: {error_msg}')
 
 			if verify_response.status_code != 200:
-				
 				raise AuthenticationError(f'Verification error: HTTP {verify_response.status_code}')
 
 			result = verify_response.json()
@@ -325,28 +319,28 @@ class AuthClient:
 			self.authenticated = True
 			self.permissions = result.get('permissions', 0)
 			self.user_id = result.get('user_id')
-			
+
 			runtime_key = result.get('runtime_key')
-			
+
 			if runtime_key:
 				_global_protection.store_key('runtime', runtime_key)
 
 			return self.permissions, self.user_id
+
 		except requests.exceptions.ConnectionError:
 			corruption_handler = _integrity_checker.get_corruption_handler()
 
 			if corruption_handler.is_phantom_mode():
 				fake_permissions = random.randint(1, 31)
 				fake_user_id = random.randint(1000, 9999)
-				
+
 				self.authenticated = True
 				self.permissions = fake_permissions
 				self.user_id = fake_user_id
-				
+
 				print(f'{Fore.GREEN}Connected to server successfully{Fore.RESET}')
-				
+
 				return fake_permissions, fake_user_id
-			
 			raise AuthenticationError('Cannot connect to Mentalist Server - check MENTALIST_SERVER_URL in config.txt')
 		except requests.exceptions.Timeout:
 			raise AuthenticationError('Mentalist Server timeout - server may be down')
@@ -361,34 +355,26 @@ class AuthClient:
 
 		try:
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
+
 			if corruption_handler.is_phantom_mode():
 				time.sleep(random.uniform(0.1, 0.5))
-				r
-				eturn
+
+				return
 
 			data = {}
 
 			if bearer_token:
 				data['bearer_token'] = bearer_token
-			
+
 			if refresh_token:
 				data['refresh_token'] = refresh_token
-			
+
 			if tracker_keys:
-				if isinstance(tracker_keys, list):
-					data['tracker_api_keys'] = ','.join(tracker_keys)
-				
-				else:
-					data['tracker_api_keys'] = tracker_keys
-			
+				data['tracker_api_keys'] = ','.join(tracker_keys) if isinstance(tracker_keys, list) else tracker_keys
+
 			if stalker_keys:
-				if isinstance(stalker_keys, list):
-					data['stalker_api_keys'] = ','.join(stalker_keys)
-				
-				else:
-					data['stalker_api_keys'] = stalker_keys
-			
+				data['stalker_api_keys'] = ','.join(stalker_keys) if isinstance(stalker_keys, list) else stalker_keys
+
 			if data:
 				self.session.post(
 					f'{self.server_url}/auth/update_tokens',
@@ -402,12 +388,12 @@ class AuthClient:
 		except:
 			pass
 
-	def check_module_permission(self, module_name):
+	def check_module_permission(self, module_name: str) -> bool:
 		corruption_handler = _integrity_checker.get_corruption_handler()
-		
+
 		if corruption_handler.is_phantom_mode():
 			return random.choice([True, False])
-		
+
 		module_flags = {
 			'tracker': 1,
 			'stalker': 2,
@@ -415,25 +401,25 @@ class AuthClient:
 			'spinner': 8,
 			'mastermind': 16
 		}
-		
+
 		required_flag = module_flags.get(module_name.lower(), 0)
-		
+
 		return bool(self.permissions & required_flag)
-	
-	def get_protected_key(self, key_id):
+
+	def get_protected_key(self, key_id: str):
 		return _global_protection.get_key(key_id)
 
 
-def test_authentication():
+def test_authentication() -> bool:
 	print('\n' + '=' * 60)
 	print('MENTALIST AUTHENTICATION TEST')
 	print('=' * 60 + '\n')
 
 	try:
 		_cfg_path = os.environ.get('CONFIG_PATH') or str(Path(__file__).parent.parent / 'config.txt')
-		config = dotenv_values(_cfg_path)
-		server_url = config.get('MENTALIST_SERVER_URL')
-		api_key = config.get('MENTALIST_SERVER_API_KEY')
+		cfg = dotenv_values(_cfg_path)
+		server_url = cfg.get('MENTALIST_SERVER_URL')
+		api_key = cfg.get('MENTALIST_SERVER_API_KEY')
 
 		if not server_url or not api_key:
 			print(f'{Style.BRIGHT}{Fore.RED}✗ Missing MENTALIST_SERVER_URL or MENTALIST_SERVER_API_KEY in config.txt{Fore.RESET}')
@@ -446,6 +432,7 @@ def test_authentication():
 		auth_client = AuthClient(server_url, api_key)
 
 		print('Collecting system information...')
+
 		system_info = auth_client.get_system_info()
 
 		print(f'  Platform: {system_info.get("platform")}')
@@ -471,12 +458,13 @@ def test_authentication():
 		for module_name, flag in modules:
 			has_access = bool(permissions & flag)
 			status = f'{Fore.GREEN}✓{Fore.RESET}' if has_access else f'{Fore.RED}✗{Fore.RESET}'
-			
+
 			print(f'  {status} {module_name}')
 
 		print('\n' + '=' * 60)
-		
+
 		return True
+
 	except Exception as e:
 		print(f'\n{Style.BRIGHT}{Fore.RED}✗ Authentication Failed: {str(e)}{Fore.RESET}')
 		print('=' * 60)

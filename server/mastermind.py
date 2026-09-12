@@ -5,6 +5,7 @@ from itertools import combinations
 from functools import lru_cache
 from colorama import Back, Fore, Style
 from pathlib import Path
+
 from data_protection import save_encrypted, load_encrypted
 from auth_protection import _integrity_checker
 

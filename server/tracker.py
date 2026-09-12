@@ -10,8 +10,9 @@ import random
 import traceback
 from copy import deepcopy
 from pathlib import Path
-from colorama import Back, Fore, Style
 from dotenv import dotenv_values
+from colorama import Back, Fore, Style
+
 import config
 from analytics import BayesEngine, NLPAnalyzer
 from utils import _parse_socketio, get_time, banner

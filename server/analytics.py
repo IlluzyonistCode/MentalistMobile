@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import re
 import math
-from copy import deepcopy
 from collections import Counter
+from copy import deepcopy
 from colorama import Back, Fore, Style
+
 from translations import parse_player_token
 
 _STOP = {
@@ -53,7 +56,9 @@ class _PlayerStats:
 
 	def ingest(self, message):
 		self.messages.append(message)
+
 		tokens = _tokenise(message)
+
 		self.global_tokens.update(tokens)
 		self.lengths.append(len(message))
 
@@ -155,6 +160,7 @@ class NLPAnalyzer:
 					'message_count': ps.count(),
 					'flags': ['insufficient_data']
 				}
+
 				continue
 
 			player_mean = sum(ps.lengths) / len(ps.lengths)
@@ -163,6 +169,7 @@ class NLPAnalyzer:
 			if ps.count() >= 6:
 				mid = ps.count() // 2
 				msgs = ps.messages
+
 				early_tokens = []
 				late_tokens = []
 
@@ -174,6 +181,7 @@ class NLPAnalyzer:
 
 				vec_early = {t: v * self._idf.get(t, 1.0) for t, v in _tf(early_tokens).items()}
 				vec_late = {t: v * self._idf.get(t, 1.0) for t, v in _tf(late_tokens).items()}
+
 				style_drift = 1.0 - _cosine(vec_early, vec_late)
 
 			else:
@@ -286,7 +294,7 @@ LIKELIHOODS = {
 	'chat_werewolf_frenzy_kill': {'target': 'p0', 'team_weights': {'WEREWOLF': 0.05, 'VILLAGER': 1.2, 'SOLO': 1.1}},
 	'role_junior_werewolf_target_killed': {'target': 'p0', 'team_weights': {'WEREWOLF': 0.05, 'VILLAGER': 1.2, 'SOLO': 1.1}},
 	'chat_the_village_killed': {'target': 'p0', 'team_weights': {'WEREWOLF': 1.6, 'VILLAGER': 0.7, 'SOLO': 1.2}},
-	'chat_judge_has_rightfully_convicted': {'target': 'p0', 'team_weights': {'WEREWOLF': 1.8, 'VILLAGER': 0.5, 'SOLO': 1.3}},
+	'chat_judge_has_rightfully_convicted':{'target': 'p0', 'team_weights': {'WEREWOLF': 1.8, 'VILLAGER': 0.5, 'SOLO': 1.3}},
 	'chat_serial_killer_killed': {'target': 'p0', 'team_weights': {'SOLO': 0.05, 'VILLAGER': 1.1, 'WEREWOLF': 1.0}},
 	'chat_cannibal_ate': {'target': 'p0', 'team_weights': {'SOLO': 0.05, 'VILLAGER': 1.1, 'WEREWOLF': 0.9}},
 	'role_mayor_reveal_msg': {'target': 'p0', 'role_weights': {'mayor': 10.0}},
@@ -299,7 +307,7 @@ LIKELIHOODS = {
 	'chat_warden_kill': {'target': 'p0', 'role_weights': {'warden': 7.0}},
 	'chat_marksman_shot': {'target': 'p0', 'role_weights': {'marksman': 8.0}},
 	'chat_jelly_werewolf_protected': {'target': 'p0', 'role_weights': {'jelly-wolf': 9.0}},
-	'chat_zombie_bitten_converted_zombie': {'target': 'p0', 'role_weights': {'zombie': 10.0}},
+	'chat_zombie_bitten_converted_zombie':{'target': 'p0', 'role_weights': {'zombie': 10.0}},
 	'chat_player_not_killed': {'target': 'p0', 'team_weights': {'VILLAGER': 1.3, 'WEREWOLF': 0.6}}
 }
 
@@ -413,7 +421,7 @@ class BayesEngine:
 			return
 
 		remaining_total = sum(remaining_weights.values())
-		remainingnormalised = {rid: w / remaining_total for rid, w in remaining_weights.items()}
+		remaining_normalised = {rid: w / remaining_total for rid, w in remaining_weights.items()}
 
 		for player in players:
 			name = player.get('name')
@@ -429,9 +437,9 @@ class BayesEngine:
 			dist = self._priors[name]
 			new_dist = {}
 
-			for rid in remainingnormalised:
+			for rid in remaining_normalised:
 				existing = dist.get(rid, 0.0)
-				new_dist[rid] = existing if existing > 1e-8 else remainingnormalised[rid]
+				new_dist[rid] = existing if existing > 1e-8 else remaining_normalised[rid]
 
 			self._priors[name] = new_dist
 			self.normalise(name)
@@ -479,6 +487,7 @@ class BayesEngine:
 			return
 
 		count = self._vote_counts.get(target_name, 0) + 1
+
 		self._vote_counts[target_name] = count
 
 		decay = 1.0 / math.log1p(count)
@@ -486,6 +495,7 @@ class BayesEngine:
 		multiplier = 1.0 + (base - 1.0) * decay
 
 		dist = self._priors[target_name]
+
 		roles = getattr(self.tracker, 'ROLES', {})
 
 		for role_id in dist:
@@ -572,6 +582,7 @@ class BayesEngine:
 		probs = self.get_probabilities()
 		players = getattr(self.tracker, 'PLAYERS', None) or []
 		roles = getattr(self.tracker, 'ROLES', {})
+
 		output = []
 
 		for player in players:
@@ -587,7 +598,7 @@ class BayesEngine:
 				{
 					'role_id': rid,
 					'role_name': roles.get(rid, {}).get('name', rid) if isinstance(roles, dict) else rid,
-					'prob': round(p, 4),
+					'prob': round(p, 4)
 				}
 				for rid, p in list(role_probs.items())[:5]
 			]
@@ -611,6 +622,7 @@ class BayesEngine:
 
 		players = getattr(self.tracker, 'PLAYERS', None) or []
 		roles = getattr(self.tracker, 'ROLES', {})
+
 		rows = []
 
 		for i, player in enumerate(players):
@@ -639,6 +651,7 @@ class BayesEngine:
 			else:
 				team_p = self.get_team_probabilities(name)
 				top = self.get_top_suspect_roles(name, n=2)
+
 				ww = int(team_p.get('WEREWOLF', 0) * 100)
 				vv = int(team_p.get('VILLAGER', 0) * 100)
 				ss = int(team_p.get('SOLO', 0) * 100)

@@ -1,11 +1,14 @@
+from __future__ import annotations
+
 import os
-from pathlib import Path
 import time
 import random
 import traceback
 from functools import wraps
 from dotenv import dotenv_values
+from pathlib import Path
 from colorama import Back, Fore, Style, init
+
 from auth_protection import AntiDebug, WindowsAntiDebug, _integrity_checker
 
 init(autoreset=True)
@@ -13,26 +16,26 @@ init(autoreset=True)
 _auth_session_cache = None
 
 
-def _perform_runtime_check():
+def _perform_runtime_check() -> bool:
 	if WindowsAntiDebug.check_all():
 		_integrity_checker._enter_ghost_mode('runtime_debug_detected')
 		_integrity_checker.apply_temporal_poison()
 
 		return True
-	
+
 	if _integrity_checker.is_compromised():
 		corruption_handler = _integrity_checker.get_corruption_handler()
-		
+
 		if corruption_handler.is_phantom_mode():
 			return True
-		
+
 		time.sleep(random.uniform(5, 20))
 
 		return False
-	
+
 	return True
 
-def require_module_auth(module_name):
+def require_module_auth(module_name: str):
 	module_flags = {
 		'tracker': 1,
 		'stalker': 2,
@@ -45,38 +48,39 @@ def require_module_auth(module_name):
 		@wraps(init_method)
 		def wrapper(self, *args, **kwargs):
 			global _auth_session_cache
-			
+
 			if not _perform_runtime_check():
 				corruption_handler = _integrity_checker.get_corruption_handler()
-				
+
 				if corruption_handler.is_phantom_mode():
 					print(f'{Style.BRIGHT}{Fore.GREEN}Runtime validation successful{Fore.RESET}')
-				
+
 				else:
 					self.is_valid = False
 
 					return
-			
+
 			if AntiDebug.check_trace():
 				_integrity_checker._enter_ghost_mode('decorator_trace_detected')
-				
+
 				corruption_handler = _integrity_checker.get_corruption_handler()
-				
+
 				if not corruption_handler.is_phantom_mode():
 					self.is_valid = False
 
 					return
-			
+
 			if not _integrity_checker.verify_integrity():
 				corruption_handler = _integrity_checker.get_corruption_handler()
-				
+
 				if not corruption_handler.is_phantom_mode():
 					self.is_valid = False
 
 					return
-			
+
 			try:
 				_cfg_path = os.environ.get('CONFIG_PATH') or str(Path(__file__).parent.parent / 'config.txt')
+
 				config = dotenv_values(_cfg_path)
 			except Exception as e:
 				print(f'{Style.BRIGHT}{Back.RED}Configuration Error: Cannot read config.txt file - {str(e)}{Back.RESET}')
@@ -118,33 +122,34 @@ def require_module_auth(module_name):
 
 					_auth_session_cache = {
 						'auth_client': auth_client,
-						'user_id': user_id,
+						'user_id':user_id,
 						'permissions': permissions,
-						'server_url': server_url,
-						'api_key': api_key
+						'server_url':server_url,
+						'api_key':api_key
 					}
+
 				except Exception as e:
 					corruption_handler = _integrity_checker.get_corruption_handler()
-					
+
 					if corruption_handler.is_phantom_mode():
 						fake_permissions = random.randint(1, 31)
 						fake_user_id = random.randint(1000, 9999)
-						
-						print(f'{Style.BRIGHT}{Fore.GREEN}Authentication successful! Welcome, User #{fake_user_id}{Fore.RESET}')
-						
-						from auth_client import AuthClient
 
+						print(f'{Style.BRIGHT}{Fore.GREEN}Authentication successful! Welcome, User #{fake_user_id}{Fore.RESET}')
+
+						from auth_client import AuthClient
+						
 						fake_client = AuthClient(server_url, api_key)
 						fake_client.authenticated = True
 						fake_client.permissions = fake_permissions
 						fake_client.user_id = fake_user_id
-						
+
 						_auth_session_cache = {
 							'auth_client': fake_client,
-							'user_id': fake_user_id,
+							'user_id':fake_user_id,
 							'permissions': fake_permissions,
-							'server_url': server_url,
-							'api_key': api_key
+							'server_url':server_url,
+							'api_key':api_key
 						}
 
 					else:
@@ -154,7 +159,6 @@ def require_module_auth(module_name):
 						
 						else:
 							print(f'{Style.BRIGHT}{Back.RED}Unexpected Error: {str(e)}{Back.RESET}')
-							
 							traceback.print_exc()
 
 						self.is_valid = False
@@ -171,19 +175,18 @@ def require_module_auth(module_name):
 			auth_client = _auth_session_cache['auth_client']
 			user_id = _auth_session_cache['user_id']
 			permissions = _auth_session_cache['permissions']
-
 			required_flag = module_flags.get(module_name.lower(), 0)
 
 			corruption_handler = _integrity_checker.get_corruption_handler()
-			
+
 			if corruption_handler.is_phantom_mode():
 				has_permission = random.choice([True, False])
 				
 				if not has_permission:
 					print(f'{Style.BRIGHT}{Back.RED}Access Denied: Your account does not have permission to use {module_name.upper()}{Back.RESET}')
-					
+				   
 					self.is_valid = False
-					
+				   
 					return
 
 			else:
