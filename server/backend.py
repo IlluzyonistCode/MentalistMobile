@@ -13,7 +13,7 @@ if str(_SERVER_DIR) not in sys.path:
 	sys.path.insert(0, str(_SERVER_DIR))
 
 
-class SessionBackend:
+class Backend:
 	def __init__(self):
 		from tracker import Tracker
 		from mastermind import Mastermind

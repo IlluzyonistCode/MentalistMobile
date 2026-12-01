@@ -83,7 +83,7 @@ def main():
 
 		print(f'{get_time()} {Fore.YELLOW}Loading agent: {agent_path}...{Style.RESET_ALL}', flush=True)
 
-		agent_raw == load_script(agent_path)
+		agent_raw = load_script(agent_path)
 		agent_wrapped = wrap_user_script(agent_path, agent_raw)
 		mq_wrapper = create_message_queue_wrapper()
 		final_code = build_final_script([java_s, mq_wrapper, agent_wrapped])
@@ -121,9 +121,9 @@ def main():
 			for attempt in range(10):
 				try:
 					script.exports_sync.setbotapikey(bot_keys[0])
-					
+
 					print(f'{get_time()} {Fore.GREEN}Bot API key pushed (attempt {attempt + 1}).{Style.RESET_ALL}', flush=True)
-					
+
 					break
 				except:
 					time.sleep(0.3)
@@ -134,13 +134,13 @@ def main():
 
 		def poll():
 			print(f'{get_time()} {Fore.CYAN}[Poller] RPC polling thread started...{Style.RESET_ALL}', flush=True)
-			
+
 			time.sleep(0.5)
-			
+
 			while not shutdown_event.is_set():
 				try:
 					messages_json = script.exports_sync.getqueuedmessages()
-					
+
 					if messages_json:
 						for msg_str in json.loads(messages_json):
 							try:
@@ -149,12 +149,12 @@ def main():
 								print(f'{get_time()} {Fore.RED}[Poller] {e}{Style.RESET_ALL}', flush=True)
 				except Exception as e:
 					err = str(e).lower()
-					
+
 					if 'destroyed' in err or 'detached' in err:
 						print(f'\n{get_time()} {Fore.RED}[Poller] Connection lost.{Style.RESET_ALL}', flush=True)
-						
+
 						shutdown_event.set()
-						
+
 						break
 
 				shutdown_event.wait(0.1)

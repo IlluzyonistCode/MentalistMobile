@@ -13,7 +13,7 @@ if str(_SERVER_DIR) not in sys.path:
 	sys.path.insert(0, str(_SERVER_DIR))
 
 
-class SessionBackend:
+class Backend:
 	def __init__(self):
 		from tracker import Tracker
 		from mastermind import Mastermind
@@ -29,7 +29,7 @@ class SessionBackend:
 		now = time.time()
 		if now - self._last_heavy > 1.0:
 			self._last_heavy = now
-			
+
 			self.tracker.parse_chat_messages()
 
 			if self.mastermind:

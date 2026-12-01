@@ -2,6 +2,7 @@ import { State } from '../state.js';
 import { Utils } from '../utils/logger.js';
 import { Game } from '../game/game.js';
 import { LOG_HTTP, MENTALIST_MODE } from '../constants.js';
+import { Spoofer } from '../modules/spoofer.js';
 
 // Унифицированная отправка: в debug кладём в _mq, в production — через Transport WS
 const sendToServer = function(obj) {
@@ -58,6 +59,24 @@ export const Hooks = {
                         const parsed = Utils.parseSocketIoEnvelope(text);
 
                         if (parsed) Game.handleEvent(parsed.event, parsed.payload);
+
+                        // SPOOFER: modify the message text BEFORE delivering to the game.
+                        // Backend/tracker above already received the ORIGINAL text — so
+                        // tracking stays accurate, only the game's view is spoofed.
+                        try {
+                            const wsReqUrl = (function() {
+                                try { return String(this.request().url().toString()); }
+                                catch (e) { return ''; }
+                            }).call(this);
+
+                            const modified = Spoofer.modifyWsMessage(text, wsReqUrl);
+                            if (modified !== null && modified !== text) {
+                                Utils.log('[Hooks.WS] SPOOFED inbound message');
+                                text = modified;
+                            }
+                        } catch (e) {
+                            Utils.log('[Hooks.WS] spoofer ERROR (String): ' + e);
+                        }
                     } catch (e) {
                         Utils.log('[Hooks.WS] onReadMessage(String) handler ERROR: ' + e);
                     }
@@ -73,7 +92,7 @@ export const Hooks = {
             try {
                 RealWebSocket.onReadMessage.overload('okio.ByteString').implementation = function(bytes) {
                     try {
-                        const text = bytes.utf8();
+                        let text = bytes.utf8();
 
                         sendToServer({
                             type: 'ws_message',
@@ -85,6 +104,26 @@ export const Hooks = {
                         const parsed = Utils.parseSocketIoEnvelope(text);
 
                         if (parsed) Game.handleEvent(parsed.event, parsed.payload);
+
+                        // SPOOFER: same as String overload — modify text before delivery.
+                        try {
+                            const wsReqUrl = (function() {
+                                try { return String(this.request().url().toString()); }
+                                catch (e) { return ''; }
+                            }).call(this);
+
+                            const modified = Spoofer.modifyWsMessage(text, wsReqUrl);
+                            if (modified !== null && modified !== text) {
+                                Utils.log('[Hooks.WS] SPOOFED inbound message (ByteString)');
+                                text = modified;
+
+                                // Re-encode to ByteString for the original method call
+                                const ByteString = Java.use('okio.ByteString');
+                                bytes = ByteString.encodeUtf8(text);
+                            }
+                        } catch (e) {
+                            Utils.log('[Hooks.WS] spoofer ERROR (ByteString): ' + e);
+                        }
                     } catch (e) {
                         Utils.log('[Hooks.WS] onReadMessage(ByteString) handler ERROR: ' + e);
                     }
@@ -305,9 +344,14 @@ export const Hooks = {
                 const RealChain = Java.use('okhttp3.internal.http.RealInterceptorChain');
 
                 RealChain.proceed.overload('okhttp3.Request').implementation = function(request) {
+                    // url/method must be declared OUTSIDE the try so the SPOOFER
+                    // block below can still match the URL even if header capture fails.
+                    let url = '';
+                    let method = '';
+
                     try {
-                        const url = String(request.url().toString());
-                        const method = String(request.method());
+                        url = String(request.url().toString());
+                        method = String(request.method());
                         const headers = request.headers();
 
                         const auth = headers.get('Authorization') || headers.get('authorization') || '';
@@ -345,7 +389,7 @@ export const Hooks = {
                             if (cfJwt) headersObj['Cf-Jwt'] = cfJwt;
 
                             Utils.log('[Hooks.HTTP] ' + method + ' ' + url);
-                            
+
                             globalThis._mq.push(JSON.stringify({
                                 type: 'http_headers',
                                 url: url,
@@ -356,7 +400,146 @@ export const Hooks = {
                         Utils.log('[Hooks.HTTP] proceed handler ERROR: ' + e);
                     }
 
-                    return this.proceed(request);
+                    // Call original proceed to get the actual response
+                    const response = this.proceed(request);
+
+                    // SPOOFER: check if URL matches any rule.
+                    //   - static rule:  replace body with the precomputed string
+                    //   - dynamic rule: read original body, transform it, replace body
+                    // IMPORTANT: build the new response BEFORE closing the original body,
+                    // so if anything throws we can still return the original intact.
+                    try {
+                        const rule = Spoofer.getHttpRule(url);
+
+                        if (rule !== null) {
+                            Utils.log('[Spoofer] HTTP rule (' + rule.type + '): ' + url.substring(0, 80));
+
+                            // Grab original body reference + content-type first.
+                            // For dynamic rules we ALSO need to read the body text.
+                            const origBody = response.body();
+                            let contentType = null;
+                            if (origBody) {
+                                try { contentType = origBody.contentType(); } catch (e) {}
+                            }
+
+                            // Compute the replacement body string.
+                            let replacementBody = null;
+
+                            if (rule.type === 'static') {
+                                replacementBody = rule.body;
+                            } else if (rule.type === 'dynamic') {
+                                // Dynamic rule: read original body, transform, replace.
+                                //
+                                // Our hook on RealInterceptorChain.proceed fires at multiple
+                                // stages of the OkHttp interceptor chain. At deep stages
+                                // (before BridgeInterceptor), the body is still gzipped and
+                                // has Content-Encoding: gzip header. At outer stages (after
+                                // BridgeInterceptor), the body is decompressed and the
+                                // Content-Encoding header has been stripped.
+                                //
+                                // Strategy: if Content-Encoding=gzip, skip modification and
+                                // return the original response untouched. BridgeInterceptor
+                                // will decompress it, and our hook will fire again at the
+                                // outer stage with a plain (decompressed) body that we can
+                                // safely read and modify.
+                                let isGzipped = false;
+                                try {
+                                    const encoding = response.header('Content-Encoding');
+                                    if (encoding) {
+                                        const encStr = String(encoding).toLowerCase();
+                                        if (encStr.indexOf('gzip') !== -1) isGzipped = true;
+                                    }
+                                } catch (e) {}
+
+                                if (isGzipped) {
+                                    Utils.log('[Spoofer] HTTP: Content-Encoding=gzip, skipping — will modify after BridgeInterceptor decompresses');
+                                    // Return original response untouched. Body is unconsumed.
+                                    // BridgeInterceptor will decompress and our hook fires again.
+                                    return response;
+                                }
+
+                                // Body should be decompressed here. Read it via string().
+                                let originalText = null;
+                                if (origBody) {
+                                    try {
+                                        originalText = origBody.string();
+                                        Utils.log('[Spoofer] HTTP: read body, ' + originalText.length + ' chars, first 100: ' + originalText.substring(0, 100));
+                                    } catch (e) {
+                                        Utils.log('[Spoofer] HTTP: read body failed: ' + e);
+                                    }
+                                }
+
+                                // Apply the dynamic modifier.
+                                replacementBody = Spoofer.applyDynamicRule(rule, originalText);
+
+                                // If modifier failed, fall back to original body text.
+                                if (replacementBody === null || replacementBody === undefined) {
+                                    Utils.log('[Spoofer] HTTP: dynamic modifier returned null, using original body');
+                                    replacementBody = originalText;
+                                }
+                            }
+
+                            if (replacementBody === null || replacementBody === undefined) {
+                                throw new Error('no replacement body available');
+                            }
+
+                            // Fall back to application/json if original had no content-type
+                            if (!contentType) {
+                                const MediaType = Java.use('okhttp3.MediaType');
+                                try { contentType = MediaType.parse('application/json; charset=utf-8'); } catch (e) {}
+                            }
+
+                            // Build new ResponseBody. Try OkHttp 3.x static style first,
+                            // then OkHttp 4.x Kotlin Companion style as fallback.
+                            const ResponseBody = Java.use('okhttp3.ResponseBody');
+                            let newBody = null;
+
+                            try {
+                                newBody = ResponseBody.create.overload('okhttp3.MediaType', 'java.lang.String')
+                                    .call(ResponseBody, contentType, replacementBody);
+                            } catch (e1) {
+                                Utils.log('[Spoofer] HTTP: 3.x create() failed (' + e1 + '), trying Companion');
+                                try {
+                                    const Companion = ResponseBody.Companion.value;
+                                    newBody = Companion.create.overload('okhttp3.MediaType', 'java.lang.String')
+                                        .call(Companion, contentType, replacementBody);
+                                } catch (e2) {
+                                    try {
+                                        newBody = ResponseBody.create.overload('okhttp3.MediaType', 'java.lang.String')
+                                            .call(ResponseBody, null, replacementBody);
+                                    } catch (e3) {
+                                        throw e1;
+                                    }
+                                }
+                            }
+
+                            if (newBody === null || newBody === undefined) {
+                                throw new Error('ResponseBody.create returned null');
+                            }
+
+                            // Build new Response with replaced body.
+                            // Strip Content-Encoding and Content-Length so OkHttp's BridgeInterceptor
+                            // doesn't try to gunzip our plain-text body or truncate to a stale length.
+                            const builder = response.newBuilder();
+                            try { builder.removeHeader('Content-Encoding'); } catch (e) {}
+                            try { builder.removeHeader('Content-Length'); } catch (e) {}
+                            try { builder.header('Content-Type', 'application/json; charset=utf-8'); } catch (e) {}
+                            const newResponse = builder.body(newBody).build();
+
+                            // NOW safe to close the original body — new response holds new body
+                            try { if (origBody) origBody.close(); } catch (e) {}
+
+                            Utils.log('[Spoofer] HTTP replaced OK (' + rule.type + '): ' + url.substring(0, 80));
+                            return newResponse;
+                        }
+                    } catch (e) {
+                        // Log with [Spoofer] prefix so it's NOT suppressed by LOG_HTTP=false
+                        Utils.log('[Spoofer] HTTP error: ' + e + ' | url=' + url.substring(0, 80));
+                        // Fall through — return original response (body is still readable,
+                        // since we only close orig body after successful newResponse build)
+                    }
+
+                    return response;
                 };
 
                 Utils.log('[Hooks.setupHTTP] RealInterceptorChain.proceed hooked');

@@ -15,6 +15,7 @@ const MODULE_ORDER = [
     'utils/logger.js',
     'network/websocket.js',
     'network/http.js',
+    'modules/spoofer.js',
     'hooks/hooks.js',
     'game/game.js',
     'modules/inviter.js',
